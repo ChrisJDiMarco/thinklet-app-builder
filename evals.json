@@ -1,0 +1,149 @@
+{
+  "skill_name": "thinklet-app-builder",
+  "evals": [
+    {
+      "id": 0,
+      "prompt": "Build me a Thinklet app for tracking daily habits. Users should be able to add habits, mark them complete each day, see a streak count, and get an AI-generated motivational message when they complete all habits for the day. Persist everything properly.",
+      "expected_output": "A complete Thinklet React component with: correct { content, updateContent } props, TQL operations for adding/removing/toggling habits, useAIStreaming for the motivational message, proper state init from content with useEffect sync, dark theme design with the standard color constants, empty state for no habits, and animated list items.",
+      "files": [],
+      "assertions": [
+        {
+          "text": "Has correct component signature: export default function with { content, updateContent } props",
+          "type": "output_contains",
+          "value": "content, updateContent"
+        },
+        {
+          "text": "Imports TQL from the correct path @/lib/tql",
+          "type": "output_contains",
+          "value": "@/lib/tql"
+        },
+        {
+          "text": "Uses TQL operations (push, pull, set, or updateOne) for state persistence",
+          "type": "output_contains",
+          "value": "TQL."
+        },
+        {
+          "text": "Imports and uses useAIStreaming for the motivational message",
+          "type": "output_contains",
+          "value": "useAIStreaming"
+        },
+        {
+          "text": "Initializes state from content using lazy initializer pattern (content?.)",
+          "type": "output_contains",
+          "value": "content?."
+        },
+        {
+          "text": "Syncs state from content using useEffect",
+          "type": "output_contains",
+          "value": "useEffect"
+        },
+        {
+          "text": "Uses dark theme color constants (not hardcoded hex strings inline)",
+          "type": "output_contains",
+          "value": "bgPrimary"
+        },
+        {
+          "text": "Has AnimatePresence and motion for animated list items",
+          "type": "output_contains",
+          "value": "AnimatePresence"
+        }
+      ]
+    },
+    {
+      "id": 1,
+      "prompt": "Build a Thinklet CRM-lite app. Track leads with name, company, status (new/contacted/qualified/closed), and notes. Let users add leads via a modal form, update status via dropdown, search/filter, and use AI to draft an outreach email for any lead. Show a pipeline summary at the top.",
+      "expected_output": "A full-featured Thinklet with: correct props contract, TQL for CRUD on leads array, modal form pattern for adding leads, search/filter with useMemo, useAIStreaming or useMutation for AI email drafting, MarkdownRenderer for the email output, pipeline stats computed with useMemo, and proper dark theme design.",
+      "files": [],
+      "assertions": [
+        {
+          "text": "Has correct component signature with content and updateContent props",
+          "type": "output_contains",
+          "value": "content, updateContent"
+        },
+        {
+          "text": "Imports TQL from correct path",
+          "type": "output_contains",
+          "value": "@/lib/tql"
+        },
+        {
+          "text": "Uses TQL.push for adding leads",
+          "type": "output_contains",
+          "value": "TQL.push"
+        },
+        {
+          "text": "Uses TQL.pull or TQL.updateOne for editing/deleting leads",
+          "type": "any_of",
+          "values": ["TQL.pull", "TQL.updateOne"]
+        },
+        {
+          "text": "Imports AI capability (useAIStreaming or useMutation/aiApi)",
+          "type": "any_of",
+          "values": ["useAIStreaming", "aiApi"]
+        },
+        {
+          "text": "Imports MarkdownRenderer for displaying the AI email",
+          "type": "output_contains",
+          "value": "MarkdownRenderer"
+        },
+        {
+          "text": "Uses useMemo for filtered leads",
+          "type": "output_contains",
+          "value": "useMemo"
+        },
+        {
+          "text": "Has modal state (useState for open/close)",
+          "type": "output_contains",
+          "value": "modal"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "I need a Thinklet budget tracker. Users enter income and expense transactions with category, amount, and description. Show total income, total expenses, and net balance at the top. Let users export to CSV. Add an AI 'spending insights' feature that analyzes their transactions and gives advice. Make it look clean and professional.",
+      "expected_output": "A Thinklet budget tracker with: correct props contract, TQL for transaction persistence, computed stats with useMemo, useExport hook for CSV export, useAIStreaming for spending insights with MarkdownRenderer output, dark theme with colored stat cards, and transaction list with delete capability.",
+      "files": [],
+      "assertions": [
+        {
+          "text": "Has correct component signature",
+          "type": "output_contains",
+          "value": "content, updateContent"
+        },
+        {
+          "text": "Imports TQL from @/lib/tql",
+          "type": "output_contains",
+          "value": "@/lib/tql"
+        },
+        {
+          "text": "Uses useExport hook from correct path",
+          "type": "output_contains",
+          "value": "use-export"
+        },
+        {
+          "text": "Imports and uses useAIStreaming for spending analysis",
+          "type": "output_contains",
+          "value": "useAIStreaming"
+        },
+        {
+          "text": "Uses MarkdownRenderer for AI output",
+          "type": "output_contains",
+          "value": "MarkdownRenderer"
+        },
+        {
+          "text": "Computes income/expense totals with useMemo",
+          "type": "output_contains",
+          "value": "useMemo"
+        },
+        {
+          "text": "Uses TQL to persist transactions",
+          "type": "output_contains",
+          "value": "TQL."
+        },
+        {
+          "text": "Initializes state from content (lazy initializer)",
+          "type": "output_contains",
+          "value": "content?.transactions"
+        }
+      ]
+    }
+  ]
+}
