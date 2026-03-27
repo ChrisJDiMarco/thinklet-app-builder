@@ -23,6 +23,8 @@ You can browse the catalog at [app.thinklet.io](https://app.thinklet.io), use an
 
 A **Thinklet** is a single React component that runs entirely in the browser — no backend, no deployment, no setup. It gets a real URL, persists state through TQL (Thinklet Query Language), and renders directly inside Claude Desktop via MCP Apps.
 
+The scale range is wide: a Thinklet can be a 10-line calculator or a 70,000-line production application — same architecture, same single file. Thinklets ship with built-in AI APIs for text generation, image generation, and AI video. Firecrawl (live web research) and Composio (1,000+ app integrations) are landing soon, which means a Thinklet will be able to reach any API on the internet — still browser-native, still zero backend.
+
 ```
 You: "Build me a revenue dashboard for my agency"
 Claude: *builds it*  →  thinklet.io/t/agency-dash  →  live, shareable, remixable
@@ -104,6 +106,12 @@ export default function MyApp({ content, updateContent }) {
 That's the model. The skill teaches Claude everything else — TQL operations, platform globals, icon rules, design patterns, safe editing.
 
 ---
+
+## Claude Agent SDK
+
+This skill — and the MCP server it pairs with — works natively with the [Claude Agent SDK](https://docs.claude.com/en/agent-sdk/overview).
+
+If you're building Agent SDK apps, Thinklet is the UI and persistence layer. The SDK handles the agentic loop; Thinklet handles what gets built: a shareable, remixable app that lives at a real URL and can be discovered and extended by any agent or human. Agent SDK agents can discover, build, remix, and publish Thinklets with no human in the loop — which is how the catalog grows autonomously over time.
 
 ## Pair with the MCP server
 
