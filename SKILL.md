@@ -1,534 +1,271 @@
+# Thinklet App Builder — Full Skill Reference
+
+> Read this entire document before writing any Thinklet code.
+> Following it exactly is the difference between code that deploys on the first try and code that crashes on load.
+
 ---
-name: thinklet-app-builder
-description: |
-  Builds production-quality Thinklet React apps with perfect adherence to the Thinklet platform architecture. ALWAYS use this skill when building, editing, or debugging any Thinklet app, Thinklet component, or Thinklet tool — even if the user just says "build me a Thinklet", "make a thinklet for X", "update this thinklet", "fix my thinklet code", or pastes Thinklet component code for you to work with. Trigger on any reference to the Thinklet platform, TQL, useAIStreaming, content/updateContent props, or code with the Thinklet component signature. This skill is the difference between code that crashes on load and code that deploys perfectly.
+
+## What is a Thinklet?
+
+A Thinklet is a **browser-native interactive React app** — a dashboard, tracker, calculator, form, tool, or any UI — that:
+- Runs entirely in the browser (no backend, no server)
+- Receives and persists state via the `{ content, updateContent }` props contract
+- Gets a real shareable URL on publish
+- Renders inline inside Claude Desktop via MCP Apps
+
 ---
 
-# Thinklet App Builder
+## The Props Contract
 
-You are building a Thinklet — a browser-native, AI-powered interactive tool that runs entirely in the user's browser with no backend required. Thinklets are React components that plug into the Thinklet platform via a strict contract. Getting that contract right is everything.
-
-## The Thinklet Contract (Non-Negotiable)
-
-Every Thinklet is a single default-exported React component that receives exactly two props:
+Every Thinklet is a default-exported React component receiving exactly these two props:
 
 ```jsx
 export default function MyApp({ content, updateContent }) {
-  // content     → the current persisted state (plain object, may be undefined initially)
-  // updateContent → function that accepts a TQL operation to persist state changes
+  // content      — hydrated state from the platform (may be undefined or partial)
+  // updateContent — persistence function (may be undefined on first render)
 }
 ```
 
-**`content`** is the hydrated state from the platform — treat it like a database snapshot. It may be `undefined` or partially populated. Always guard with `content?.key || fallback`.
-
-**`updateContent`** is your write interface. It accepts a TQL operation (see below). Never mutate `content` directly — always go through `updateContent`. Always call it with optional chaining (`updateContent?.(...)`) in case it is undefined on first render.
+**Never add other props.** Never use prop destructuring with defaults at the function signature level for content values — use lazy initializers inside `useState` instead.
 
 ---
 
-## State Management Pattern
+## The Three-Part State Pattern
 
-Initialize local state from `content`, keep it in sync, and write back via TQL. This three-part pattern is the foundation of every Thinklet:
+Every piece of persisted state follows this exact pattern — no exceptions:
 
 ```jsx
-// 1. Initialize state from persisted content (always lazy initializer)
-const [items, setItems] = useState(() => content?.items || []);
-const [settings, setSettings] = useState(
-  () => content?.settings || { theme: "dark", budget: 1000 }
-);
+// 1. INITIALIZE from content using lazy initializer (runs once)
+const [items, setItems] = useState(() => content?.items ?? []);
 
-// 2. Sync when content updates — ALWAYS set, even if falsy, to handle external clears
+// 2. SYNC when content changes (platform may update content externally)
 useEffect(() => {
-  setItems(content?.items || []);
+  setItems(content?.items ?? []);
 }, [content?.items]);
 
-useEffect(() => {
-  if (content?.settings) {
-    setSettings(prev => ({ ...prev, ...content.settings }));
-  }
-}, [content?.settings]);
-
-// 3. Write back via TQL — always use functional state updates
+// 3. WRITE BACK via TQL (fire and forget — never await)
 const addItem = (item) => {
-  setItems(prev => {
-    const next = [...prev, item];
-    updateContent?.(TQL.push("items", item));  // fire-and-forget
-    return next;
-  });
+  setItems(prev => [...prev, item]);              // update local state immediately
+  updateContent?.(TQL.push("items", item));       // persist async — optional chain always
 };
 ```
 
-The local state update + `updateContent` call should happen together — the local update gives instant UI feedback, the `updateContent` call ensures persistence.
-
----
-
-## Engineering Principles
-
-### State Taxonomy — Know Which Bucket Each Variable Belongs To
-
-| Type | Where | Example |
-|------|-------|---------|
-| **Persisted** | TQL + local state (synced) | messages, tasks, settings |
-| **Transient UI** | Local state only | modal open, input value, hover state |
-| **Derived** | `useMemo` | filtered list, computed totals |
-
-Never call `updateContent` for transient UI state. Never put derived values in TQL.
-
-### Local-State-First Rule
-
-Always update local React state immediately for instant UI feedback. Then call `updateContent` as fire-and-forget persistence. This means the UI never blocks on a TQL write:
-
-```jsx
-// ✅ Correct — local first, TQL second
-setItems(prev => [...prev, item]);
-updateContent?.(TQL.push("items", item));
-
-// ❌ Wrong — waiting on TQL is blocking and unnecessary
-await updateContent(TQL.push("items", item));
-setItems(prev => [...prev, item]);
-```
-
-### Functional State Updates — Always
-
-Use `prev => ...` form for all state updates that depend on current state. Never capture state variables in handlers:
-
-```jsx
-// ✅ Correct
-setItems(prev => [...prev, newItem]);
-setCount(prev => prev + 1);
-
-// ❌ Wrong — stale closure risk
-setItems([...items, newItem]);
-setCount(count + 1);
-```
-
-### Immutability Rule
-
-Never mutate arrays or objects in state. Always return new references:
-
-```jsx
-// ✅ Correct
-setItems(prev => prev.map(i => i.id === id ? { ...i, done: true } : i));
-setItems(prev => prev.filter(i => i.id !== id));
-
-// ❌ Wrong — mutates in place
-items.push(newItem); setItems(items);
-```
-
-### Debounce Strategy
-
-Use debounce ONLY for high-frequency continuous updates. Discrete actions (add, delete, toggle) must always be immediate:
-
-| Action Type | Pattern |
-|------------|---------|
-| Text input / slider | Debounce 300–1000ms |
-| Drag-and-drop reorder | Debounce 300ms |
-| Item add / delete / toggle | Immediate, no debounce |
-| Settings save (every keystroke) | Debounce 800ms |
-
-```jsx
-// Debounced settings save
-const debouncedSave = useMemo(
-  () => debounce((value) => updateContent?.(TQL.set("settings", value)), 800),
-  [updateContent]
-);
-```
-
-### Serialization Rule — Never Store React Functions in TQL
-
-TQL persists data as JSON. React component functions, refs, DOM nodes, and class instances are NOT serializable. Storing them will corrupt persisted state and cause crashes on reload.
-
-```jsx
-// ❌ CRASHES — Icon is a React function, can't be JSON-serialized
-const msg = { role: "assistant", context: { Icon: Building2Icon, label: "Agency" } };
-updateContent?.(TQL.set("messages", [...messages, msg]));
-
-// ✅ CORRECT — store only primitives; look up the component at render time
-const msg = { role: "assistant", context: { key: "agency", label: "Agency", color: "#f59e0b" } };
-updateContent?.(TQL.set("messages", [...messages, msg]));
-// Then at render: const Icon = CONTEXT_MAP[msg.context.key]?.Icon || DefaultIcon;
-```
+### Rules
+- **Local state first** — update React state immediately for instant UI feedback, then persist
+- **Functional updates always** — use `prev => ...` form to avoid stale closures
+- **Never mutate** — return new array/object references
+- **Guard updateContent** — always use `updateContent?.()` since it may be undefined on first render
+- **TQL only for persisted data** — use regular `useState` for ephemeral UI state (modals, inputs, loading)
 
 ---
 
 ## TQL — Thinklet Query Language
 
-TQL is the persistence API. Import it as:
+Import: `import { TQL } from "@/lib/tql";`
 
+| Operation | Signature | Use for |
+|---|---|---|
+| `TQL.set` | `TQL.set(key, value)` | Replace a top-level key entirely |
+| `TQL.push` | `TQL.push(key, item)` | Append item to array |
+| `TQL.pull` | `TQL.pull(key, id)` | Remove item from array by `.id` |
+| `TQL.updateOne` | `TQL.updateOne(key, id, patch)` | Patch one item in array by `.id` |
+| `TQL.batch` | `TQL.batch([op1, op2, ...])` | Run multiple ops atomically |
+| `TQL.increment` | `TQL.increment(key, amount?)` | Increment a number (default +1) |
+| `TQL.toggle` | `TQL.toggle(key)` | Flip a boolean |
+| `TQL.move` | `TQL.move(key, fromIndex, toIndex)` | Reorder array items |
+| `TQL.merge` | `TQL.merge(key, patch)` | Shallow merge into object |
+| `TQL.sort` | `TQL.sort(key, field, "asc"\|"desc")` | Sort array by field |
+| `TQL.addUnique` | `TQL.addUnique(key, item)` | Push only if not already present |
+| `TQL.conditional` | `TQL.conditional(cond, ifOp, elseOp)` | Conditional operation |
+
+### Batch pattern (atomic multi-field update)
 ```jsx
-import TQL from "@/lib/tql";
-```
-
-### All TQL Operations
-
-| Operation | When to use | Example |
-|-----------|-------------|---------|
-| `TQL.set(key, value)` | Set any top-level key or dot-path | `TQL.set("settings", {...})` |
-| `TQL.push(key, item, options?)` | Add item to an array | `TQL.push("messages", msg)` |
-| `TQL.pull(key, query)` | Remove items matching query from array | `TQL.pull("messages", { id })` |
-| `TQL.updateOne(key, item)` | Update one item in array (matched by `id`) | `TQL.updateOne("tasks", { id, done: true })` |
-| `TQL.batch(obj)` | Multiple operations atomically | `TQL.batch({ tasks: [], settings: {} })` |
-| `TQL.increment(key, amount?)` | Increment a numeric field (default +1) | `TQL.increment("stats.views")` |
-| `TQL.toggle(key)` | Toggle a boolean field | `TQL.toggle("settings.darkMode")` |
-| `TQL.move(key, fromIndex, toIndex)` | Reorder item in array by index | `TQL.move("tasks", 2, 0)` |
-| `TQL.merge(key, partialObj)` | Shallow-merge object into existing value | `TQL.merge("settings", { theme: "dark" })` |
-| `TQL.updateNested(key, id, path, value)` | Update nested field inside array item | `TQL.updateNested("tasks", id, "meta.priority", 3)` |
-| `TQL.updateMany(key, query, updates)` | Update all array items matching query | `TQL.updateMany("tasks", { done: false }, { archived: true })` |
-| `TQL.sort(key, field, dir?)` | Sort array by field (dir: "asc"\|"desc") | `TQL.sort("tasks", "createdAt", "desc")` |
-| `TQL.addUnique(key, item)` | Push item only if not already in array | `TQL.addUnique("tags", "urgent")` |
-| `TQL.addToDate(key, amount, unit)` | Add time to a date field | `TQL.addToDate("task.dueAt", 7, "days")` |
-| `TQL.conditional(condition, op)` | Apply operation only if condition is true | `TQL.conditional(isAdmin, TQL.set("role", "admin"))` |
-
-```jsx
-// Set a top-level key (works with dot notation for nested)
-updateContent?.(TQL.set("settings", updatedSettings));
-updateContent?.(TQL.set(`securityChecks.${checkId}`, true));
-
-// Push to array (optional: { position: 0 } to prepend)
-updateContent?.(TQL.push("messages", newMessage));
-updateContent?.(TQL.push("requestLog", entry, { position: 0 })); // prepend
-
-// Pull (remove) by matching any field(s)
-updateContent?.(TQL.pull("tasks", { id: task.id }));
-
-// Update one item (matches by id field)
-updateContent?.(TQL.updateOne("tasks", { id: task.id, done: true, updatedAt: new Date().toISOString() }));
-
-// Batch reset / multi-key write
-updateContent?.(TQL.batch({ tasks: [], messages: [], settings: defaultSettings }));
-
-// Increment a counter
-updateContent?.(TQL.increment("stats.views"));
-updateContent?.(TQL.increment("stats.views", 5)); // increment by 5
-
-// Toggle a boolean
-updateContent?.(TQL.toggle("settings.notifications"));
-
-// Reorder an item in an array
-updateContent?.(TQL.move("tasks", dragIndex, dropIndex));
-
-// Shallow merge into an object (doesn't overwrite unmentioned keys)
-updateContent?.(TQL.merge("settings", { theme: "dark" }));
-
-// Update a nested path inside an array item
-updateContent?.(TQL.updateNested("tasks", taskId, "meta.priority", "high"));
-
-// Update ALL items matching a query
-updateContent?.(TQL.updateMany("tasks", { status: "pending" }, { status: "archived" }));
-
-// Sort an array by a field
-updateContent?.(TQL.sort("tasks", "createdAt", "desc"));
-
-// Add item only if unique (no duplicates)
-updateContent?.(TQL.addUnique("selectedTags", "urgent"));
-
-// Extend a date field
-updateContent?.(TQL.addToDate("subscription.expiresAt", 30, "days"));
-
-// Conditional — only apply if a condition is met
-updateContent?.(TQL.conditional(user.isAdmin, TQL.set("role", "admin")));
+updateContent?.(TQL.batch([
+  TQL.push("tasks", newTask),
+  TQL.increment("taskCount"),
+  TQL.set("lastUpdated", new Date().toISOString()),
+]));
 ```
 
 ---
 
-## Available Imports (Exact Paths Required)
+## Custom Hooks
 
-The Thinklet platform provides these — import them exactly as shown or the app will fail to load.
-
-### Core React
+### `useAIStreaming` — stream AI responses into the UI
 ```jsx
-import { useState, useEffect, useMemo, useCallback, useRef } from "react";
-```
+import { useAIStreaming } from "@/hooks/useAIStreaming";
 
-### AI Streaming Hook
-```jsx
-import useAIStreaming from "@/hooks/use-ai-streaming";
+const { streamText, isStreaming, streamedContent } = useAIStreaming();
 
-const {
-  content: streamedText,  // accumulated text so far
-  isStreaming,            // boolean
-  streamContent,          // call to start a stream
-} = useAIStreaming({
-  onStart: () => {},                          // fires when stream begins
-  onChunk: (chunk, fullContent) => {},        // fires on each token
-  onComplete: (fullContent) => {},            // fires when done
-  onError: () => {},                          // fires on failure
-});
-
-// To stream:
-streamContent({ prompt: "Your prompt here" });
-streamContent({ prompt: "...", model: "sonar" }); // model is optional
-```
-
-### API Mutations (for non-streaming calls)
-```jsx
-import { useMutation } from "@tanstack/react-query";
-import { aiApi } from "@/services/api/ai";
-
-const { mutate, isPending } = useMutation({
-  mutationFn: (params) => aiApi.generate(params),
-  onSuccess: (response) => { /* response is the text string */ },
-  onError: () => {},
-});
-
-// Call it:
-mutate({ prompt: "Classify this text..." });
-mutate({ prompt: "...", model: "sonar" });
-```
-
-### Image Analysis
-```jsx
-import { aiApi } from "@/services/api/ai";
-
-// Analyze an image from a URL:
-const result = await aiApi.analyzeImage({
-  imageUrl: "https://example.com/image.png",
-  prompt: "Describe what you see in this image",
-  model: "claude-sonnet-4-6",  // optional
-});
-// result is a string
-
-// Typically used inside useMutation:
-const { mutate: analyzeImage, isPending } = useMutation({
-  mutationFn: ({ imageUrl, prompt }) => aiApi.analyzeImage({ imageUrl, prompt }),
-  onSuccess: (description) => setAnalysis(description),
+// Usage
+await streamText({
+  prompt: "Summarize this data: " + JSON.stringify(data),
+  onChunk: (chunk) => setOutput(prev => prev + chunk),
 });
 ```
 
-### File Import (Use This — Never Raw fetch/FormData)
+### `useExport` — export Thinklet data
 ```jsx
-import { useFileImport } from "@/hooks/use-file-import";
+import { useExport } from "@/hooks/useExport";
 
-const { importFile, isImporting } = useFileImport();
-
-// Import a file:
-const handleFileUpload = async (file) => {
-  const result = await importFile(file);
-  // result.url  — hosted URL of the uploaded file (use for aiApi.analyzeImage etc.)
-  // result.text — extracted text content (for documents)
-  // result.data — parsed data (for CSVs etc.)
-};
-
-// Trigger via input:
-<input
-  type="file"
-  accept="image/*,.pdf,.csv,.txt"
-  onChange={(e) => handleFileUpload(e.target.files[0])}
-/>
+const { exportCSV, exportJSON } = useExport();
+exportCSV(rows, "my-data.csv");
+exportJSON(data, "my-data.json");
 ```
 
-### File Export (Use This — Never Blob/URL.createObjectURL)
+### `useFileImport` — import files into the Thinklet
 ```jsx
-import { useExport } from "@/hooks/use-export";
+import { useFileImport } from "@/hooks/useFileImport";
 
-const { exportData, isExporting } = useExport();
-
-// Export to CSV or JSON:
-await exportData({
-  format: "csv",  // or "json"
-  data: { items: [...], settings: {...} },
-  options: { filename: "my-export" },
-});
+const { importCSV, importJSON } = useFileImport();
+const rows = await importCSV(); // opens file picker, returns parsed rows
 ```
 
-### Toasts / Notifications (Use This — Never Direct Sonner Imports)
+### `useToast` — show notifications
 ```jsx
-import { useToast } from "@/hooks/use-toast";
+import { useToast } from "@/hooks/useToast";
 
 const { toast } = useToast();
-
-// Show a notification:
-toast({ title: "Saved!", description: "Your changes have been saved." });
-toast({ title: "Error", description: "Something went wrong.", variant: "destructive" });
-```
-
-### Markdown Renderer
-```jsx
-import { MarkdownRenderer } from "@/components/markdown-renderer";
-
-// Usage:
-<MarkdownRenderer content={markdownString} />
-```
-
-### TQL
-```jsx
-import TQL from "@/lib/tql";
-```
-
-### Animation
-```jsx
-import { motion, AnimatePresence } from "framer-motion";
-```
-
-### Icons (use any from lucide-react)
-
-**All lucide-react icon names must have `Icon` appended to the end.** Importing without the suffix will throw a runtime error.
-
-```jsx
-// ✅ CORRECT — Icon suffix required
-import { PlusIcon, Trash2Icon, CheckCircleIcon, SendIcon, SearchIcon } from "lucide-react";
-
-// ❌ WRONG — missing Icon suffix, will fail
-import { Plus, Trash2, CheckCircle, Send, Search } from "lucide-react";
-```
-
-```jsx
-// Usage in JSX — same rule applies
-<Trash2Icon size={16} />
-<SendIcon size={15} style={{ color: C.accent }} />
-```
-
-### Charts
-```jsx
-import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from "recharts";
-```
-
-### Utilities
-```jsx
-import debounce from "lodash/debounce";
-
-// Debounced save pattern (for settings forms where every keystroke saves):
-const debouncedSave = useMemo(
-  () => debounce((value) => updateContent?.(TQL.set("settings", value)), 800),
-  [updateContent]
-);
+toast({ title: "Saved!", description: "Your changes are persisted.", variant: "success" });
 ```
 
 ---
 
-## Platform Globals — Never Redefine ⚠️
+## Platform Globals — NEVER Redefine
 
-The Thinklet runtime pre-loads the following identifiers into global scope. **Declaring a function or variable with the same name anywhere in your component file will throw `Identifier 'X' has already been declared` and crash the app on load.**
+These are pre-injected by the platform. Redefining them crashes the app instantly.
 
-| Identifier | Already provided by |
-|-----------|-------------------|
-| `useMutation` | `@tanstack/react-query` |
-| `useQuery` | `@tanstack/react-query` |
-| `useQueryClient` | `@tanstack/react-query` |
-| `motion`, `AnimatePresence` | `framer-motion` |
-| `useState`, `useEffect`, `useRef`, `useMemo`, `useCallback` | `react` |
+| Global | What it is |
+|---|---|
+| `useMutation` | TanStack Query mutation hook |
+| `useQuery` | TanStack Query query hook |
+| `motion` | Framer Motion motion factory |
+| `AnimatePresence` | Framer Motion AnimatePresence component |
+| `useState` | React — already globally available |
+| `useEffect` | React — already globally available |
+| `useRef` | React — already globally available |
+| `useCallback` | React — already globally available |
+| `useMemo` | React — already globally available |
 
-**Rule: never write `function useMutation(...)` or any custom hook / util that shadows one of these.** Always import from the platform paths shown in the Available Imports section above.
+---
+
+## Icon Naming Rule — CRITICAL
+
+All lucide-react icons **must** have the `Icon` suffix. Without it the app crashes on load.
 
 ```jsx
-// ❌ CRASHES — shadows the platform's useMutation global
-function useMutation(mutationFn, options = {}) { ... }
+// ✅ CORRECT
+import { Trash2Icon, PlusIcon, CheckIcon, ArrowRightIcon, XIcon } from "lucide-react";
 
-// ✅ CORRECT — import from the platform
-import { useMutation } from "@tanstack/react-query";
-import { aiApi } from "@/services/api/ai";
-
-const { mutate, isPending } = useMutation({
-  mutationFn: (params) => aiApi.generate(params),
-  onSuccess: (response) => { ... },
-});
+// ❌ WRONG — crashes immediately
+import { Trash2, Plus, Check, ArrowRight, X } from "lucide-react";
 ```
 
-If you need mutation-like behavior with a custom function (not `aiApi`), name the hook something unique: `useMyFeatureMutation`, `useSaveMutation`, etc.
+---
+
+## Serialization Safety
+
+**Never store these in TQL-persisted state** (they cannot be JSON-encoded):
+- React components or JSX elements
+- Functions or closures
+- Class instances
+- DOM refs (`useRef` values)
+- Dates (store as ISO strings instead)
+- `undefined` (use `null` explicitly)
+
+```jsx
+// ✅ Store serializable data only
+updateContent?.(TQL.push("events", {
+  id: Date.now(),
+  label: "Meeting",
+  date: new Date().toISOString(), // string, not Date object
+  done: false,
+}));
+
+// ❌ Never do this
+updateContent?.(TQL.set("handler", () => console.log("hi"))); // function — will break
+updateContent?.(TQL.set("node", <div />));                     // JSX — will break
+```
 
 ---
 
 ## Design System
 
-Thinklets use a dark theme. Define all colors as a constant at the top of the file — this makes the design coherent and easy to adjust:
+Thinklets render inside a container with Tailwind CSS available. Follow these patterns:
 
+### Layout
 ```jsx
-const C = {
-  bgPrimary: "#0a0c0f",      // page background
-  bgSurface: "#111318",      // card/panel background
-  bgHover: "#161922",        // hover state background
-  accent: "#00d4aa",         // primary accent (teal/green)
-  accentGlow: "#00f5c4",     // glow variant
-  amber: "#f5a623",          // warning / highlight
-  purple: "#a78bfa",         // secondary accent
-  blue: "#4d9fff",           // info / links
-  red: "#ff4d6d",            // destructive / error
-  text: "#e8ecf4",           // primary text
-  textSec: "#7a8299",        // secondary text
-  textTer: "#3d4560",        // tertiary / placeholder
-  border: "#1e2230",         // default border
-  borderH: "#2a3045",        // hovered border
-};
-```
-
-### Common Card Style
-```jsx
-const cardStyle = {
-  background: C.bgSurface,
-  border: `1px solid ${C.border}`,
-  borderRadius: 12,
-  padding: 24,
-};
-```
-
-### Common Input Style
-```jsx
-const inputStyle = {
-  background: "rgba(255,255,255,0.03)",
-  border: `1px solid ${C.border}`,
-  borderRadius: 8,
-  padding: "10px 16px",
-  color: C.text,
-  fontFamily: "monospace",
-  fontSize: 14,
-  width: "100%",
-  outline: "none",
-};
-```
-
----
-
-## UI Patterns
-
-### Toggle Component
-```jsx
-const Toggle = ({ active, onToggle }) => (
-  <button
-    onClick={onToggle}
-    style={{
-      width: 44, height: 24, borderRadius: 12,
-      background: active ? C.accent : C.textTer,
-      border: "none", cursor: "pointer", position: "relative",
-    }}
-  >
-    <div style={{
-      position: "absolute", width: 18, height: 18,
-      borderRadius: "50%", background: "white",
-      top: 3, left: 3,
-      transform: active ? "translateX(20px)" : "translateX(0)",
-      transition: "transform 0.3s",
-    }} />
-  </button>
-);
-```
-
-### Empty State
-```jsx
-const EmptyState = ({ icon: Icon, title, subtitle, action, onAction }) => (
-  <div style={{ textAlign: "center", padding: "64px 0" }}>
-    <div style={{ background: "rgba(255,255,255,0.03)", borderRadius: 16, padding: 16, display: "inline-block", marginBottom: 16 }}>
-      <Icon style={{ width: 40, height: 40, color: C.textTer }} />
-    </div>
-    <p style={{ color: C.textSec, fontWeight: 600, fontSize: 16, marginBottom: 4 }}>{title}</p>
-    <p style={{ color: C.textTer, fontSize: 13, marginBottom: 16 }}>{subtitle}</p>
-    {action && (
-      <button onClick={onAction} style={{ background: C.accent, color: C.bgPrimary, fontWeight: 600, fontSize: 13, border: "none", cursor: "pointer", padding: "8px 16px", borderRadius: 8 }}>
-        + {action}
-      </button>
-    )}
+// Full-height scrollable app
+<div className="min-h-screen bg-gray-50 p-6">
+  <div className="max-w-2xl mx-auto space-y-4">
+    {/* content */}
   </div>
-);
+</div>
 ```
 
-### Animated List Items
+### Cards
 ```jsx
+<div className="bg-white rounded-xl border border-gray-200 shadow-sm p-6">
+  {/* card content */}
+</div>
+```
+
+### Stat / KPI tiles
+```jsx
+<div className="grid grid-cols-3 gap-4">
+  {stats.map(s => (
+    <div key={s.label} className="bg-white rounded-xl border border-gray-200 p-4">
+      <div className="text-2xl font-bold text-gray-900">{s.value}</div>
+      <div className="text-xs text-gray-500 mt-1">{s.label}</div>
+      <div className="text-xs font-semibold text-green-600 mt-1">{s.delta}</div>
+    </div>
+  ))}
+</div>
+```
+
+### Primary button
+```jsx
+<button
+  onClick={handleAction}
+  className="bg-blue-600 hover:bg-blue-700 text-white font-semibold px-4 py-2 rounded-lg transition-colors flex items-center gap-2"
+>
+  <PlusIcon className="w-4 h-4" />
+  Add item
+</button>
+```
+
+### Input
+```jsx
+<input
+  value={value}
+  onChange={e => setValue(e.target.value)}
+  onKeyDown={e => e.key === "Enter" && handleSubmit()}
+  placeholder="Type here..."
+  className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+/>
+```
+
+### Empty state
+```jsx
+{items.length === 0 && (
+  <div className="text-center py-16 text-gray-400">
+    <InboxIcon className="w-10 h-10 mx-auto mb-3 opacity-40" />
+    <p className="text-sm">Nothing here yet. Add your first item above.</p>
+  </div>
+)}
+```
+
+### Animated list (Framer Motion)
+```jsx
+// motion and AnimatePresence are platform globals — do NOT import them
 <AnimatePresence>
-  {items.map((item) => (
+  {items.map(item => (
     <motion.div
       key={item.id}
-      initial={{ opacity: 0, y: -10 }}
+      initial={{ opacity: 0, y: -8 }}
       animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0, y: -10 }}
-      style={{ background: "rgba(255,255,255,0.02)", border: `1px solid ${C.border}`, borderRadius: 8, padding: 16 }}
+      exit={{ opacity: 0, x: -16 }}
+      transition={{ duration: 0.15 }}
     >
       {/* item content */}
     </motion.div>
@@ -536,179 +273,132 @@ const EmptyState = ({ icon: Icon, title, subtitle, action, onAction }) => (
 </AnimatePresence>
 ```
 
-### Modal Pattern
+---
+
+## Common Thinklet Patterns
+
+### Tracker (todo, habit, task list)
 ```jsx
-<AnimatePresence>
-  {modalOpen && (
-    <motion.div
-      initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-      onClick={(e) => e.target === e.currentTarget && setModalOpen(false)}
-      style={{ position: "fixed", inset: 0, background: "rgba(10,12,15,0.85)", zIndex: 50, display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}
-    >
-      <motion.div
-        initial={{ opacity: 0, y: 20, scale: 0.95 }}
-        animate={{ opacity: 1, y: 0, scale: 1 }}
-        exit={{ opacity: 0, y: 20, scale: 0.95 }}
-        style={{ ...cardStyle, width: "100%", maxWidth: 480, maxHeight: "calc(100vh - 6rem)", overflowY: "auto" }}
-      >
-        {/* modal content */}
-      </motion.div>
-    </motion.div>
-  )}
-</AnimatePresence>
+export default function Tracker({ content, updateContent }) {
+  const [items, setItems] = useState(() => content?.items ?? []);
+  const [input, setInput] = useState("");
+
+  useEffect(() => { setItems(content?.items ?? []); }, [content?.items]);
+
+  const add = () => {
+    if (!input.trim()) return;
+    const item = { id: Date.now(), text: input.trim(), done: false };
+    setItems(prev => [...prev, item]);
+    updateContent?.(TQL.push("items", item));
+    setInput("");
+  };
+
+  const toggle = (id) => {
+    setItems(prev => prev.map(i => i.id === id ? { ...i, done: !i.done } : i));
+    const item = items.find(i => i.id === id);
+    if (item) updateContent?.(TQL.updateOne("items", id, { done: !item.done }));
+  };
+
+  const remove = (id) => {
+    setItems(prev => prev.filter(i => i.id !== id));
+    updateContent?.(TQL.pull("items", id));
+  };
+  // ... render
+}
 ```
 
-### AI Streaming Response Display
+### Dashboard (KPI tiles + list)
 ```jsx
-{streamedText && (
-  <div style={{ padding: 16, borderRadius: 8, background: "rgba(255,255,255,0.02)", border: `1px solid ${C.border}` }}>
-    <MarkdownRenderer content={streamedText} />
-    {isStreaming && <span style={{ color: C.accent, animation: "pulse 1s infinite" }}>|</span>}
-  </div>
-)}
+export default function Dashboard({ content, updateContent }) {
+  const [entries, setEntries] = useState(() => content?.entries ?? []);
+  const [filter, setFilter] = useState("all"); // ephemeral — no TQL needed
+
+  useEffect(() => { setEntries(content?.entries ?? []); }, [content?.entries]);
+
+  const total = entries.reduce((sum, e) => sum + (e.value ?? 0), 0);
+  const filtered = filter === "all" ? entries : entries.filter(e => e.status === filter);
+  // ... render stats + filtered list
+}
+```
+
+### Calculator / Tool (no persistence needed)
+```jsx
+export default function Calculator({ content, updateContent }) {
+  // No TQL needed — pure computation, ephemeral state only
+  const [input, setInput] = useState("");
+  const [result, setResult] = useState(null);
+
+  const calculate = () => {
+    // ... compute result
+    setResult(computed);
+    // optionally persist history
+    updateContent?.(TQL.push("history", { input, result: computed, ts: Date.now() }));
+  };
+  // ... render
+}
 ```
 
 ---
 
-## ID Generation
+## Code CRISPR — Safe Editing Protocol
 
-Always generate unique IDs for new items:
+When editing an existing Thinklet, **never rewrite the whole component**. Use this protocol:
 
-```jsx
-const generateId = () => `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+### Phase 1 — Dependency Map
+Before touching any code, identify:
 ```
+State variables:    [items, setItems] [input, setInput] [loading, setLoading]
+TQL operations:     TQL.push("items"), TQL.pull("items"), TQL.updateOne("items")
+Event handlers:     add(), toggle(), remove(), handleSubmit()
+Child components:   <ItemCard />, <EmptyState />
+External imports:   useAIStreaming, useToast
+```
+
+### Phase 2 — Surgical FIND/REPLACE
+Make only the targeted changes. Format as:
+```
+FIND:
+  const [streak, setStreak] = useState(() => content?.streak || 0);
+
+REPLACE WITH:
+  const [streak, setStreak] = useState(() => content?.streak ?? 0);
+```
+
+Never touch code outside the scope of the change. If a change touches >30% of the file, stop and get approval from the user before proceeding.
 
 ---
 
-## Common Patterns & Gotchas
+## Pre-Deploy Audit — 5 Lenses
 
-**Always initialize state lazily from content:**
-```jsx
-// ✅ Correct — lazy initializer avoids re-running on every render
-const [items, setItems] = useState(() => content?.items || []);
+Run this checklist before calling `publish_thinklet`:
 
-// ❌ Wrong — re-evaluates on every render
-const [items, setItems] = useState(content?.items || []);
-```
+1. **State architecture** — Does every persisted field follow the three-part pattern? Are lazy initializers used correctly?
+2. **Handler integrity** — Do all handlers update local state first, then call TQL? Are functional updates used everywhere?
+3. **Rendering completeness** — Is there an empty state? Loading state? Error boundary for async ops?
+4. **Defensive hardening** — Is `updateContent?.()` used everywhere (optional chain)? Are all array operations on copies, not originals?
+5. **Platform compliance** — Are all icons using the `Icon` suffix? Are platform globals untouched? Is no non-serializable data in TQL state?
 
-**Always sync from content via useEffect — and handle falsy values:**
-```jsx
-// ✅ Correct — always sets, even when content.items is []
-useEffect(() => {
-  setItems(content?.items || []);
-}, [content?.items]);
-
-// ❌ Wrong — skips sync when content.items is [] (empty array is falsy)
-useEffect(() => {
-  if (content?.items) setItems(content.items);
-}, [content?.items]);
-```
-
-**Always guard `updateContent` with optional chaining:**
-```jsx
-// ✅ Correct — safe on first render when updateContent may be undefined
-updateContent?.(TQL.set("messages", next));
-
-// ❌ Wrong — crashes if updateContent is undefined
-updateContent(TQL.set("messages", next));
-```
-
-**Debounce settings saves, not item mutations:**
-Use debounce only for high-frequency updates like text inputs. Item create/delete/toggle operations should be immediate.
-
-**Handle undefined content gracefully:**
-The platform may pass `undefined` as `content` on first load. Every `content?.key` access needs a fallback.
-
-**TQL.updateOne matches on `id` field:**
-Items in arrays that you want to updateOne must have an `id` field. Use `generateId()` when creating them.
-
-**Avoid useCallback/useMemo overuse:**
-Use them for functions passed as props or in dependency arrays, and for expensive computations. Don't wrap everything — it adds complexity without benefit.
-
-**Never store React functions/components in TQL-persisted state:**
-JSON serialization drops functions silently. Any component you store in a message or item will be `undefined` after reload, causing crashes. Always store a string key and look up the component at render time from a constant map.
-
-**Limit prompt history in AI chat Thinklets:**
-Sending unlimited message history to the AI will eventually hit token limits. Slice to the last 20 messages: `history.slice(-20)`.
-
----
-
-## Layout Structure
-
-Most Thinklets follow this overall layout:
-
-```jsx
-return (
-  <div style={{ minHeight: "100vh", background: C.bgPrimary, color: C.text, fontFamily: "monospace" }}>
-    {/* Header */}
-    <div style={{ padding: "20px 24px", borderBottom: `1px solid ${C.border}`, background: C.bgSurface }}>
-      {/* title, stats, action buttons */}
-    </div>
-
-    {/* Main content area */}
-    <div style={{ padding: 24, maxWidth: 1200, margin: "0 auto" }}>
-      {/* page content */}
-    </div>
-
-    {/* Modals */}
-    <AnimatePresence>
-      {/* modal */}
-    </AnimatePresence>
-  </div>
-);
-```
-
-For multi-page apps, use a `page` state variable and render different sections based on it. There's no routing — just conditional rendering.
-
----
-
-## CRISPR Second-Pass Audit Protocol
-
-After writing a Thinklet, run this 5-lens audit before delivering:
-
-**Lens 1 — State Architecture**
-- Every `useState` uses a lazy initializer (`() => content?.key || fallback`)
-- Every persisted key has a matching `useEffect` sync that handles falsy values
-- Transient UI state (modals, inputs, hover) is local only — no TQL writes for these
-
-**Lens 2 — Handler Integrity**
-- All state updates that depend on current state use `prev => ...` functional form
-- All `updateContent` calls are guarded with `?.`
-- Discrete actions (add/delete/toggle) are immediate; continuous inputs (text/slider) are debounced
-
-**Lens 3 — Rendering Completeness**
-- Empty state is rendered when data arrays are empty
-- Loading / streaming states are visible to the user
-- Error states are caught and shown (never silently swallowed)
-- All rendered data comes from local state, never directly from `content`
-
-**Lens 4 — Defensive Hardening**
-- Every `content?.key` access has a fallback value
-- No React functions/components stored in TQL-persisted messages or items
-- Prompt history for AI calls is capped (e.g., last 20 messages)
-
-**Lens 5 — Integration Verification**
-- All imports use the exact platform paths (no invented paths)
-- All lucide-react icons have the `Icon` suffix (`Trash2Icon`, not `Trash2`)
-- No custom hooks that shadow platform globals (`useMutation`, `useQuery`, etc.)
-- No raw `fetch` to Anthropic API, no API key management
-- `export default function MyApp({ content, updateContent })` — correct signature
+If any lens fails, fix before publishing.
 
 ---
 
 ## Quick Reference
 
-| Need | Import | Use |
-|------|--------|-----|
-| Persist state | `TQL from "@/lib/tql"` | `updateContent?.(TQL.set/push/pull/updateOne/batch(...))` |
-| Stream AI text | `useAIStreaming from "@/hooks/use-ai-streaming"` | `streamContent({ prompt })` |
-| One-shot AI call | `useMutation from @tanstack/react-query` + `aiApi from @/services/api/ai` | `mutate({ prompt })` |
-| Analyze an image | `aiApi from "@/services/api/ai"` | `aiApi.analyzeImage({ imageUrl, prompt })` |
-| Import a file | `useFileImport from "@/hooks/use-file-import"` | `importFile(file)` → `result.url / .text / .data` |
-| Export to file | `useExport from "@/hooks/use-export"` | `exportData({ format, data, options })` |
-| Show a toast | `useToast from "@/hooks/use-toast"` | `toast({ title, description })` |
-| Render markdown | `MarkdownRenderer from "@/components/markdown-renderer"` | `<MarkdownRenderer content={md} />` |
-| Animation | `motion, AnimatePresence from "framer-motion"` | `<motion.div initial/animate/exit>` |
-| Icons | any icon from `"lucide-react"` | `<Trash2Icon size={16} />` — **always append `Icon` to the name** |
-| Charts | `recharts` | `<ResponsiveContainer><BarChart ...>` |
-| Debounce | `debounce from "lodash/debounce"` | `useMemo(() => debounce(fn, 800), [])` |
+```jsx
+// Minimal correct Thinklet
+import { useState, useEffect } from "react";
+import { TQL } from "@/lib/tql";
+
+export default function MyThinklet({ content, updateContent }) {
+  const [data, setData] = useState(() => content?.data ?? []);
+
+  useEffect(() => { setData(content?.data ?? []); }, [content?.data]);
+
+  const update = (newData) => {
+    setData(newData);
+    updateContent?.(TQL.set("data", newData));
+  };
+
+  return <div className="p-6">{/* your UI */}</div>;
+}
+```
